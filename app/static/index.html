@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>deep_agents_research</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <header>
+      <h1>deep_agents_research</h1>
+      <p class="muted">Ask questions about a document. Powered by LangChain Deep Agents.</p>
+    </header>
+
+    <section>
+      <h2>1. Document</h2>
+      <label id="dropzone" class="dropzone" for="file">
+        <input id="file" type="file" hidden>
+        <strong>Drop a file here</strong> or click to choose<br>
+        <span class="muted" id="accepts">PDF, DOCX, TXT, CSV, XLSX</span>
+      </label>
+      <div id="upload-status" class="muted small"></div>
+      <ul id="docs" class="docs"></ul>
+      <div id="docinfo" class="docinfo"></div>
+    </section>
+
+    <section>
+      <h2>2. Answer type</h2>
+      <div class="seg" role="radiogroup" aria-label="Answer type">
+        <label><input type="radio" name="mode" value="summary" checked><span>Summary</span></label>
+        <label><input type="radio" name="mode" value="structured"><span>Structured</span></label>
+      </div>
+      <p id="mode-help" class="muted small">Summary: a thorough, verbose answer in prose.</p>
+      <div id="schema-box" hidden>
+        <div class="row">
+          <label class="small" for="preset">Schema</label>
+          <select id="preset"></select>
+        </div>
+        <textarea id="schema" spellcheck="false" rows="12" aria-label="JSON Schema for the structured answer"></textarea>
+        <div id="schema-error" class="error small"></div>
+      </div>
+    </section>
+
+    <footer class="muted small" id="status"></footer>
+  </aside>
+
+  <main class="chat">
+    <div id="empty" class="empty">
+      <h2>Upload a document to start</h2>
+      <p>Then ask a question. You will see every step the agent takes: each search, each unit it reads, each SQL query, and the answer check.</p>
+    </div>
+    <div id="messages" class="messages"></div>
+    <form id="composer" class="composer">
+      <textarea id="question" rows="2" placeholder="Ask a question about the document (Enter to send, Shift+Enter for a new line)" disabled></textarea>
+      <button id="send" type="submit" disabled>Send</button>
+      <button id="stop" type="button" hidden>Stop</button>
+    </form>
+  </main>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

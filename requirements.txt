@@ -1,0 +1,18 @@
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+deepagents>=0.7
+langchain>=1.0
+langchain-openai>=1.0
+langgraph>=1.0
+pandas>=2.2
+duckdb>=1.0
+openpyxl>=3.1
+python-docx>=1.1
+pymupdf>=1.24
+jsonschema>=4.20
+langfuse>=3.8        # optional: tracing is on only when LANGFUSE_* keys are set
+
+# tests
+pytest>=8
+httpx>=0.27
