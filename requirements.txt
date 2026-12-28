@@ -11,6 +11,7 @@ openpyxl>=3.1
 python-docx>=1.1
 pymupdf>=1.24
 jsonschema>=4.20
+azure-ai-contentunderstanding>=1.0.0b1   # optional: OCR for scanned PDFs (a pre-release; pip install --pre if pip does not pick it)
 langfuse>=3.8        # optional: tracing is on only when LANGFUSE_* keys are set
 
 # tests

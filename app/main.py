@@ -85,20 +85,24 @@ def doc_info(e: Entry, detail: bool = False) -> dict:
     d = e.doc
     info = {
         "id": e.id, "name": e.name, "kind": d.kind, "size_bytes": e.size, "uploaded_at": e.uploaded_at,
-        "units": len(d.units), "characters": sum(len(u.text) for u in d.units),
+        "units": len(d.units), "characters": sum(len(u.text) for u in d.units), "engine": d.engine,
         "tables": [{"name": n, "rows": len(t), "columns": [str(c) for c in t.columns[1:]]} for n, t in d.tables.items()],
         "warnings": d.warnings,
     }
     if detail:
-        info["unit_list"] = [{"id": u.id, "label": u.label, "preview": u.text[:100]} for u in d.units[:200]]
+        info["unit_list"] = [{"id": u.id, "label": u.label, "page": u.page, "preview": u.text[:100]} for u in d.units[:200]]
     return info
 
 
-def create_app(settings: Settings | None = None, llm_factory=None, tracing: Tracing | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, llm_factory=None, tracing: Tracing | None = None, engine="from-settings") -> FastAPI:
+    """engine: an OCR / layout engine object (tests pass a fake one), None for local parsers only, or leave it to build one from settings."""
     settings = settings or Settings.from_env()
     setup_logging()
     tracing = tracing or Tracing()
-    store = DocStore(settings.data_dir, settings.max_upload_mb)
+    if isinstance(engine, str):
+        engine = settings.make_engine()
+    store = DocStore(settings.data_dir, settings.max_upload_mb, engine=engine, ocr_mode=settings.ocr_mode)
+    log.info("ocr: engine=%s mode=%s", engine.name if engine else "none (local parsers only)", settings.ocr_mode)
     llm_box = {}
     log.info("config: model=%s model_configured=%s langfuse=%s data_dir=%s max_upload_mb=%s", settings.model,
              bool(llm_factory or (settings.base_url and settings.api_key)), tracing.enabled, settings.data_dir, settings.max_upload_mb)
@@ -121,7 +125,7 @@ def create_app(settings: Settings | None = None, llm_factory=None, tracing: Trac
     def health():
         return {"status": "ok", "model": settings.model, "model_configured": bool(llm_factory or (settings.base_url and settings.api_key)),
                 "langfuse": tracing.enabled, "documents": len(store.list()), "supported_extensions": SUPPORTED_EXTENSIONS,
-                "max_upload_mb": settings.max_upload_mb}
+                "max_upload_mb": settings.max_upload_mb, "ocr_engine": engine.name if engine else None, "ocr_mode": settings.ocr_mode}
 
     @app.post("/api/documents", status_code=201)
     def upload(file: UploadFile = File(...)):
@@ -144,8 +148,8 @@ def create_app(settings: Settings | None = None, llm_factory=None, tracing: Trac
             log.exception("upload failed: %r", name)
             raise HTTPException(422, f"could not read this file: {type(e).__name__}: {str(e)[:200]}")
         d = entry.doc
-        log.info("upload ok: id=%s name=%r kind=%s size=%.1f MB units=%d chars=%d tables=%s parsed in %.1fs", entry.id, entry.name, d.kind,
-                 entry.size / 1048576, len(d.units), sum(len(u.text) for u in d.units), list(d.tables), time.time() - t0)
+        log.info("upload ok: id=%s name=%r kind=%s engine=%s size=%.1f MB units=%d chars=%d tables=%s parsed in %.1fs", entry.id, entry.name,
+                 d.kind, d.engine, entry.size / 1048576, len(d.units), sum(len(u.text) for u in d.units), list(d.tables), time.time() - t0)
         for w in d.warnings:
             log.warning("upload %s warning: %s", entry.id, clip(w, 300))
         return doc_info(entry, detail=True)

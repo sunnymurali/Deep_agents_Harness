@@ -15,8 +15,9 @@ LOG_FILE = Path(__file__).resolve().parent / ".test_logs" / "app.log"
 def no_langfuse(monkeypatch):
     monkeypatch.setenv("LOG_FILE", str(LOG_FILE))
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
-    for k in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+    for k in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "AZURE_CU_ENDPOINT", "AZURE_CU_KEY", "CONTENT_UNDERSTANDING_KEY"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OCR_ENGINE", "none")           # the tests never call a real OCR service
 
 
 @pytest.fixture

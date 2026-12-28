@@ -6,11 +6,17 @@ This is the ingest cell of Langchain_deep_agents.ipynb, unchanged in behavior.
 import csv
 import datetime as dt
 import io
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 import pandas as pd
+
+from .engines.base import EngineError
+
+log = logging.getLogger("app.ingest")
 
 CHUNK_CHARS = 3500            # target size of one unit (a PDF page is kept whole up to 12,000)
 SEPS = ["\n\n", "\n", " ", ""]   # recursive chunking: try paragraphs first, then lines, then words, then raw characters
@@ -21,6 +27,7 @@ class Unit:
     id: str         # what the agent cites, e.g. "u012"
     label: str      # where it is in the file: 'page 12', 'section "Risks", paras 3-7', 'lines 40-80', 'sheet "Q1" rows 2-40'
     text: str
+    page: Optional[int] = None    # page number, when the unit comes from a paged file (PDF): used to find it on the page
 
 
 @dataclass
@@ -32,9 +39,10 @@ class Document:
     tables: dict = field(default_factory=dict)   # spreadsheets and CSV: table name -> DataFrame (column _row = row number in the sheet)
     table_info: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
+    engine: str = "local"                        # who read the file: "local" (built-in parsers) or an OCR engine's name, e.g. "cu"
 
-    def add(self, label, text):
-        u = Unit(f"u{len(self.units) + 1:03d}", label, text)
+    def add(self, label, text, page=None):
+        u = Unit(f"u{len(self.units) + 1:03d}", label, text, page)
         self.units.append(u)
         self.index[u.id] = u
 
@@ -110,21 +118,70 @@ def _read_text(path):
 
 
 # ---- PDF: one unit per page --------------------------------------------------------------------------
-def _ingest_pdf(doc):
+LOW_CONFIDENCE = 0.85         # an OCR page whose words average below this gets a warning
+
+
+def _add_pages(doc, pages):
+    """pages = [(number, text)]: one unit per page (a page over 12,000 characters is split)."""
+    for n, text in pages:
+        parts = recursive_split(text, 12000)
+        for k, part in enumerate(parts, 1):
+            doc.add(f"page {n}" + (f" (part {k})" if len(parts) > 1 else ""), part, page=n)
+
+
+def _pages_note(pages):
+    return f"{pages[:15]}{' ...' if len(pages) > 15 else ''}"
+
+
+def _ingest_pdf(doc, engine=None, mode="auto", cache_dir=None):
+    """Local text layer first. If the PDF has scanned pages (no text, but an image) and an OCR engine is set, the engine reads the
+    WHOLE file, so every page comes from one source. mode: off = never, auto = only for scanned pages, always = every PDF."""
     import pymupdf
-    empty = []
+    text_pages, empty, scanned = [], [], []
     with pymupdf.open(doc.path) as pdf:
         for n, page in enumerate(pdf, 1):
             text = page.get_text("text")
             if len(text.strip()) < 30:
                 empty.append(n)
+                if page.get_images():
+                    scanned.append(n)
                 continue
-            parts = recursive_split(text, 12000)
-            for k, part in enumerate(parts, 1):
-                doc.add(f"page {n}" + (f" (part {k})" if len(parts) > 1 else ""), part)
+            text_pages.append((n, text))
+
+    use_engine = engine is not None and (mode == "always" or (mode == "auto" and bool(scanned)))
+    log.info("pdf %r: %d text pages, %d without text (%d of them scanned images); engine=%s mode=%s -> %s", Path(doc.path).name, len(text_pages),
+             len(empty), len(scanned), engine.name if engine else None, mode, f"read with {engine.name}" if use_engine else "local text layer")
+    if use_engine:
+        try:
+            read = engine.parse(Path(doc.path), cache_dir)
+            ocr_pages = [(p.number, p.text) for p in read if len(p.text.strip()) >= 5]
+            if not ocr_pages:
+                raise EngineError(f"{engine.name} found no text in the file")
+        except EngineError as e:
+            if not text_pages:
+                log.error("pdf %r: %s failed and there is no text layer to fall back on: %s", Path(doc.path).name, engine.name, e)
+                raise ValueError(f"{e} (this PDF has no text layer, so there is nothing else to read)") from e
+            log.warning("pdf %r: %s failed (%s); falling back to the text layer, pages %s NOT read", Path(doc.path).name, engine.name, e, _pages_note(empty))
+            doc.warnings.append(f"{engine.name} could not read this file ({e}); using the text layer only, "
+                                f"pages without text were NOT read: {_pages_note(empty)}")
+        else:
+            log.info("pdf %r: %s returned %d pages, %d with text", Path(doc.path).name, engine.name, len(read), len(ocr_pages))
+            doc.engine = engine.name
+            _add_pages(doc, ocr_pages)
+            skipped = [p.number for p in read if len(p.text.strip()) < 5]
+            doc.warnings.append(f"read with {engine.name} (OCR): {len(ocr_pages)} of {len(read)} pages have text")
+            if skipped:
+                doc.warnings.append(f"{len(skipped)} pages came back empty from {engine.name}: {_pages_note(skipped)}")
+            weak = [p.number for p in read if p.confidence is not None and p.confidence < LOW_CONFIDENCE and len(p.text.strip()) >= 5]
+            if weak:
+                doc.warnings.append(f"low OCR confidence (below {LOW_CONFIDENCE}) on pages {_pages_note(weak)}; check figures there")
+            return
+
+    _add_pages(doc, text_pages)
     if empty:
-        doc.warnings.append(f"{len(empty)} pages have no text (scanned or image-only? OCR is a future enhancement): "
-                            f"{empty[:15]}{' ...' if len(empty) > 15 else ''}")
+        hint = ("set the OCR engine (see .env.example: AZURE_CU_*) to read them" if engine is None
+                else "OCR_MODE is off; set it to auto to read them" if mode == "off" else "")
+        doc.warnings.append(f"{len(empty)} pages have no text (scanned or image-only?){'; ' + hint if hint else ''}: {_pages_note(empty)}")
 
 
 # ---- TXT: lines packed into chunks -------------------------------------------------------------------
@@ -287,7 +344,9 @@ READERS = {".pdf": ("pdf", _ingest_pdf), ".docx": ("docx", _ingest_docx), ".txt"
 SUPPORTED_EXTENSIONS = sorted(READERS)
 
 
-def ingest(path):
+def ingest(path, engine=None, mode="auto", cache_dir=None):
+    """File -> Document. engine: optional OCR / layout engine (see app/engines); mode: off | auto | always (used for PDFs);
+    cache_dir: where the engine may keep its raw result so the same file is never paid for twice."""
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"not a file: {p}")
@@ -300,7 +359,10 @@ def ingest(path):
         raise ValueError(f"unsupported file type {ext!r}; supported: {SUPPORTED_EXTENSIONS}")
     kind, reader = READERS[ext]
     doc = Document(str(p), kind)
-    reader(doc)
+    if kind == "pdf":
+        reader(doc, engine, mode, cache_dir)
+    else:
+        reader(doc)
     if not doc.units:
         raise ValueError(f"no text found in {p.name}" + ("; " + doc.warnings[0] if doc.warnings else ""))
     return doc

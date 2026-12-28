@@ -25,6 +25,8 @@ class Settings:
     max_upload_mb: int = 100
     price_in_per_m: float = 8.0       # USD per million input tokens  (default prices; override with PRICE_IN_PER_M)
     price_out_per_m: float = 40.0     # USD per million output tokens
+    ocr_engine: str = "none"          # which layout / OCR engine reads scanned PDFs: "cu" (Azure Content Understanding) or "none"
+    ocr_mode: str = "auto"            # off = never, auto = only PDFs with scanned pages, always = every PDF
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -41,7 +43,16 @@ class Settings:
             max_upload_mb=int(os.getenv("MAX_UPLOAD_MB", "100")),
             price_in_per_m=float(os.getenv("PRICE_IN_PER_M", "8.0")),
             price_out_per_m=float(os.getenv("PRICE_OUT_PER_M", "40.0")),
+            ocr_engine=os.getenv("OCR_ENGINE", "cu"),            # "cu" only does something when AZURE_CU_ENDPOINT and AZURE_CU_KEY are set
+            ocr_mode=os.getenv("OCR_MODE", "auto").strip().lower(),
         )
+
+    def make_engine(self):
+        """The OCR / layout engine, or None when it is switched off or not configured (the local parsers are used then)."""
+        from .engines import build_engine
+        if self.ocr_mode not in ("off", "auto", "always"):
+            raise ValueError(f"OCR_MODE must be off, auto or always (got {self.ocr_mode!r})")
+        return build_engine(self.ocr_engine)
 
     def make_llm(self):
         """The chat model: ChatOpenAI on the Responses API, pointed at the Azure deployment (as in the notebook)."""

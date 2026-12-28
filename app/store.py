@@ -42,15 +42,18 @@ def safe_name(name: str) -> str:
 
 
 class DocStore:
-    def __init__(self, data_dir: Path, max_mb: int = 100):
+    def __init__(self, data_dir: Path, max_mb: int = 100, engine=None, ocr_mode: str = "auto"):
         self.root = Path(data_dir) / "uploads"
         self.root.mkdir(parents=True, exist_ok=True)
         self.max_bytes = max_mb * 1024 * 1024
+        self.engine = engine            # optional OCR / layout engine (app/engines); None = local parsers only
+        self.ocr_mode = ocr_mode        # off | auto | always
         self._docs: dict[str, Entry] = {}
         self._lock = threading.Lock()
 
     def _build(self, doc_id: str, path: Path, uploaded_at: float | None = None) -> Entry:
-        doc = ingest(path)
+        # the engine's raw result is kept in <upload folder>/cache/, so a restart re-reads it instead of paying again
+        doc = ingest(path, engine=self.engine, mode=self.ocr_mode, cache_dir=path.parent / "cache")
         e = Entry(doc_id, path.name, path.stat().st_size, doc, SqlBox(doc) if doc.tables else None)
         if uploaded_at:
             e.uploaded_at = uploaded_at
