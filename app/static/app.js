@@ -92,6 +92,7 @@ function renderDocs() {
   box.append(h("div", { text: `${d.kind.toUpperCase()}, ${fmtBytes(d.size_bytes)}, ${d.units} units, ${d.characters.toLocaleString()} characters` }));
   if (d.tables.length) box.append(h("ul", {}, d.tables.map(t => h("li", { text: `table ${t.name}: ${t.rows} rows, ${t.columns.slice(0, 6).join(", ")}${t.columns.length > 6 ? ", …" : ""}` }))));
   for (const w of d.warnings) box.append(h("div", { class: "w", text: "⚠ " + w }));
+  box.append(h("button", { class: "linkbtn", type: "button", onclick: () => openViewer(d.id) }, "View document"));
 }
 
 async function upload(file) {
@@ -155,9 +156,14 @@ function renderAnswer(box, a) {
     const div = h("div", { class: "answer" }); div.innerHTML = md(a.answer); box.append(div);       // md() escapes everything first
   }
   if (a.evidence && a.evidence.length) {
-    box.append(h("details", { class: "evidence" }, h("summary", { text: `Evidence (${a.evidence.length})` }),
-      h("ul", {}, a.evidence.map(e => h("li", {}, h("span", { class: "loc", text: `[${e.unit}] ${e.location}` }), " ", e.claim, " — ", h("q", { text: e.quote.length > 220 ? e.quote.slice(0, 220) + "…" : e.quote }),
-        e.calculation ? h("div", { class: "muted", text: "calculation: " + e.calculation }) : null)))));
+    const docId = state.docId, lis = [], located = lazy(() => api(`/api/documents/${docId}/locate`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: a.evidence.map(e => ({ unit: e.unit, quote: e.quote })) }) }).then(r => r.results));
+    const sqlOnly = e => String(e.unit).toLowerCase() === "sql";
+    box.append(h("details", { class: "evidence" }, h("summary", { text: `Evidence (${a.evidence.length}): click an item to see it in the document` }),
+      h("ul", {}, a.evidence.map((e, i) => { const li = h("li", { class: sqlOnly(e) ? "" : "ev", title: sqlOnly(e) ? "" : "Show in the document",
+        onclick: sqlOnly(e) ? null : () => { lis.forEach(x => x.classList.remove("cur")); li.classList.add("cur"); openEvidence(docId, located, i); } },
+        h("span", { class: "loc", text: `[${e.unit}] ${e.location}` }), " ", e.claim, " — ", h("q", { text: e.quote.length > 220 ? e.quote.slice(0, 220) + "…" : e.quote }),
+        e.calculation ? h("div", { class: "muted", text: "calculation: " + e.calculation }) : null); lis.push(li); return li; }))));
   }
   if (a.issues && a.issues.length) box.append(h("div", { class: "issues" }, "Issues the check could not clear:", h("ul", {}, a.issues.map(i => h("li", { text: i })))));
 }
@@ -236,6 +242,64 @@ async function ask(question) {
   }
 }
 
+// ---------------------------------------------------------------- document viewer + evidence highlighting
+const lazy = fn => { let p; return () => (p ||= fn()); };
+const V = { docId: null, info: null, page: 1, offset: 0, marks: [], active: -1 };
+const UNITS_PER_VIEW = 20;
+
+function setViewerOpen(on) { $("#viewer").hidden = !on; $(".app").classList.toggle("with-viewer", on); }
+function vNote(text, warn) { const n = $("#v-note"); n.textContent = text || ""; n.classList.toggle("warn", !!warn); }
+
+async function openViewer(docId) {
+  if (V.docId !== docId || !V.info) { V.info = await api(`/api/documents/${docId}/view`); V.docId = docId; V.marks = []; V.active = -1; V.page = 1; V.offset = 0; }
+  $("#v-title").textContent = V.info.name; setViewerOpen(true); await renderView();
+}
+
+async function openEvidence(docId, located, i) {
+  try {
+    await openViewer(docId);
+    V.marks = await located(); V.active = i;
+    const r = V.marks[i];
+    if (r.kind === "pdf") V.page = r.page; else if (r.kind === "text") V.offset = Math.floor(r.index / UNITS_PER_VIEW) * UNITS_PER_VIEW;
+    await renderView();
+    vNote(r.found ? (r.source ? `Highlighted from the ${r.source}.` : "") : r.note, !r.found);
+  } catch (e) { vNote("Could not open the evidence: " + e.message, true); }
+}
+
+async function renderView() {
+  const body = $("#v-body"), info = V.info; body.replaceChildren(); vNote("");
+  const goto = d => { if (info.kind === "pdf") V.page = Math.min(Math.max(1, V.page + d), info.pages); else V.offset = Math.min(Math.max(0, V.offset + d * UNITS_PER_VIEW), Math.max(0, info.units - 1)); renderView(); };
+  $("#v-prev").onclick = () => goto(-1); $("#v-next").onclick = () => goto(1);
+  if (info.kind === "pdf") {
+    $("#v-pos").textContent = `page ${V.page} / ${info.pages}`;
+    $("#v-prev").disabled = V.page <= 1; $("#v-next").disabled = V.page >= info.pages;
+    const pg = h("div", { class: "pg" }), img = h("img", { alt: `page ${V.page}`, src: `/api/documents/${V.docId}/pages/${V.page}.png?width=1100` });
+    pg.append(img);
+    V.marks.forEach((m, i) => { if (m.kind === "pdf" && m.page === V.page) for (const b of m.boxes || [])
+      pg.append(h("div", { class: "hl" + (i === V.active ? " on" : ""), style: `left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%` })); });
+    body.append(pg);
+    const jump = () => { const on = $(".hl.on", pg) || $(".hl", pg); if (on) on.scrollIntoView({ block: "center", behavior: "smooth" }); };
+    if (img.complete) jump(); else img.addEventListener("load", jump);
+  } else {
+    const data = await api(`/api/documents/${V.docId}/units?offset=${V.offset}&limit=${UNITS_PER_VIEW}`);
+    $("#v-pos").textContent = `units ${V.offset + 1}-${V.offset + data.units.length} / ${data.total}`;
+    $("#v-prev").disabled = V.offset <= 0; $("#v-next").disabled = V.offset + UNITS_PER_VIEW >= data.total;
+    vNote("This file type has no page layout: the parsed text of each unit is shown.");
+    for (const u of data.units) {
+      const marks = V.marks.map((m, i) => ({ m, i })).filter(x => x.m.kind === "text" && x.m.unit === u.id && x.m.found).sort((a, b) => a.m.start - b.m.start);
+      const pre = h("pre"); let pos = 0;
+      for (const { m, i } of marks) {
+        if (m.start < pos) continue;                                  // overlapping marks: keep the first
+        pre.append(u.text.slice(pos, m.start)); pre.append(h("mark", { class: i === V.active ? "on" : "", text: u.text.slice(m.start, m.end) })); pos = m.end;
+      }
+      pre.append(u.text.slice(pos));
+      const card = h("div", { class: "vunit" + (marks.some(x => x.i === V.active) ? " on" : ""), id: "vu-" + u.id }, h("div", { class: "lab", text: `[${u.id}] ${u.label}` }), pre);
+      body.append(card);
+    }
+    const on = $(".vunit.on", body) || $("mark", body); if (on) on.scrollIntoView({ block: "center" });
+  }
+}
+
 // ---------------------------------------------------------------- start
 async function init() {
   initMode();
@@ -247,6 +311,7 @@ async function init() {
   $("#composer").addEventListener("submit", e => { e.preventDefault(); const q = $("#question").value.trim(); if (!q || state.busy) return; $("#question").value = ""; ask(q); });
   $("#question").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
   $("#stop").addEventListener("click", () => state.ctrl && state.ctrl.abort());
+  $("#v-close").addEventListener("click", () => setViewerOpen(false));
   try {
     const hd = await api("/api/health");
     $("#accepts").textContent = hd.supported_extensions.join("  ").toUpperCase();

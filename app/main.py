@@ -32,6 +32,7 @@ from .ingest import SUPPORTED_EXTENSIONS
 from .logs import clip, setup_logging
 from .store import DocStore, Entry
 from .tracing import Tracing
+from .viewer import add_viewer_routes
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger("app.api")
@@ -170,6 +171,7 @@ def create_app(settings: Settings | None = None, llm_factory=None, tracing: Trac
         if not store.delete(doc_id):
             log.warning("delete: no such document %s", doc_id)
             raise HTTPException(404, "no such document")
+        viewer.forget(doc_id)
         log.info("deleted document %s", doc_id)
 
     @app.post("/api/documents/{doc_id}/ask")
@@ -236,6 +238,8 @@ def create_app(settings: Settings | None = None, llm_factory=None, tracing: Trac
                 cancel.set()                                              # the browser went away: stop the agent
 
         return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    viewer = add_viewer_routes(app, store, engine)                 # document viewer + evidence highlighting (app/viewer.py)
 
     app.mount("/", NoCacheStatic(directory=STATIC, html=True), name="ui")
     return app

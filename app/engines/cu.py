@@ -229,5 +229,16 @@ class ContentUnderstandingEngine:
             log.info("cu result cached: %s (%.0f KB)", f, f.stat().st_size / 1024)
         return result
 
+    def cached_pages(self, path: Path, cache_dir: Optional[Path], with_words: bool = True) -> Optional[list]:
+        """Pages (with word boxes) from the cached raw result ONLY. Never calls the service; None when there is no usable cache.
+        This is what the document viewer uses to outline evidence on scanned pages."""
+        f = self._cache_file(cache_dir)
+        if not (f and f.is_file()):
+            return None
+        try:
+            return pages_from_result(json.loads(f.read_text(encoding="utf-8")), with_words)
+        except (ValueError, EngineError):
+            return None
+
     def parse(self, path: Path, cache_dir: Optional[Path] = None, with_words: bool = False) -> list:
         return pages_from_result(self.raw(path, cache_dir), with_words)

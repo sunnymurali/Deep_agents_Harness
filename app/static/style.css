@@ -76,3 +76,27 @@ pre { margin: 0; padding: 8px; background: #f3f5f9; border-radius: 6px; overflow
 .composer textarea { resize: none; } .composer button { padding: 9px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
 .composer button:disabled { background: #b8c0d0; cursor: default; } .composer #stop { background: var(--bad); }
 @media (max-width: 800px) { .app { grid-template-columns: 1fr; height: auto; } .side { border-right: 0; border-bottom: 1px solid var(--line); } .chat { height: 80vh; } }
+
+/* ---- document viewer + evidence highlighting ---- */
+.app.with-viewer { grid-template-columns: 340px 1fr minmax(380px, 46vw); }
+.viewer { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+.viewer[hidden] { display: none; }
+.vhead { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.vtitle { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vhead button { border: 1px solid var(--line); background: #fff; border-radius: 6px; cursor: pointer; padding: 2px 8px; }
+.vhead button:disabled { opacity: .4; cursor: default; }
+.vnote { padding: 4px 12px; min-height: 22px; } .vnote.warn { color: var(--warn); }
+.vbody { flex: 1; overflow: auto; padding: 12px; background: #eef0f4; }
+.pg { position: relative; width: 100%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.pg img { display: block; width: 100%; }
+.pg .hl { position: absolute; background: rgba(255, 213, 0, .30); border-bottom: 2px solid rgba(214, 160, 0, .6); border-radius: 2px; pointer-events: none; }
+.pg .hl.on { background: rgba(255, 190, 0, .5); outline: 2px solid #e08a00; }
+.vunit { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.vunit.on { border-color: #e08a00; box-shadow: 0 0 0 2px rgba(224, 138, 0, .25); }
+.vunit .lab { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.vunit pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 var(--mono); }
+.vunit mark { background: rgba(255, 190, 0, .55); }
+.evidence li.ev { cursor: pointer; border-radius: 6px; padding: 2px 4px; }
+.evidence li.ev:hover { background: var(--accent-soft); }
+.evidence li.ev.cur { background: #fff4d6; }
+.docinfo .linkbtn { margin-top: 6px; }

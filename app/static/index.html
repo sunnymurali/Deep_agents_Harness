@@ -58,6 +58,20 @@
       <button id="stop" type="button" hidden>Stop</button>
     </form>
   </main>
+
+  <aside id="viewer" class="viewer" hidden>
+    <div class="vhead">
+      <strong id="v-title" class="vtitle"></strong>
+      <span id="v-nav" class="vnav">
+        <button id="v-prev" type="button" title="Previous">&#9664;</button>
+        <span id="v-pos"></span>
+        <button id="v-next" type="button" title="Next">&#9654;</button>
+      </span>
+      <button id="v-close" type="button" title="Close the viewer">&times;</button>
+    </div>
+    <div id="v-note" class="vnote small muted"></div>
+    <div id="v-body" class="vbody"></div>
+  </aside>
 </div>
 <script src="/app.js"></script>
 </body>
